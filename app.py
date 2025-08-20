@@ -1,8 +1,9 @@
 from flask import Flask, render_template, jsonify
-import yfinance as yf
 import pandas as pd
 from datetime import datetime, timedelta
 import random
+import os
+from alpha_vantage.timeseries import TimeSeries
 import time
 
 app = Flask(__name__)
@@ -16,44 +17,60 @@ FAANG_COMPANIES = {
     'GOOGL': 'GOOGL'
 }
 
-def get_stock_data_with_retry(symbols, period='30d', max_retries=3):
-    """Fetch stock data for given symbols with retry logic"""
+# Alpha Vantage API key
+ALPHA_VANTAGE_API_KEY = '5PMP74NAJAY7GT05'
+
+def get_stock_data_alpha_vantage(symbols, max_retries=3):
+    """Fetch stock data using Alpha Vantage API"""
     print(f"Fetching stock data for symbols: {symbols}")
     data = {}
     success_count = 0
+    
+    # Initialize Alpha Vantage client
+    ts = TimeSeries(key=ALPHA_VANTAGE_API_KEY, output_format='pandas')
     
     for symbol in symbols:
         retries = 0
         while retries < max_retries:
             try:
                 print(f"Fetching data for {symbol} (attempt {retries + 1})...")
-                ticker = yf.Ticker(symbol)
-                hist = ticker.history(period=period)
                 
-                if not hist.empty:
+                # Get daily data
+                daily_data, meta_data = ts.get_daily(symbol=symbol, outputsize='compact')
+                
+                if not daily_data.empty:
+                    # Sort by date (Alpha Vantage returns descending order)
+                    daily_data = daily_data.sort_index()
+                    
+                    # Take last 30 days
+                    daily_data = daily_data.tail(30)
+                    
                     data[symbol] = {
-                        'dates': hist.index.strftime('%Y-%m-%d').tolist(),
-                        'prices': hist['Close'].tolist(),
-                        'volumes': hist['Volume'].tolist(),
-                        'open': hist['Open'].tolist(),
-                        'high': hist['High'].tolist(),
-                        'low': hist['Low'].tolist(),
-                        'close': hist['Close'].tolist()
+                        'dates': daily_data.index.strftime('%Y-%m-%d').tolist(),
+                        'prices': daily_data['4. close'].tolist(),
+                        'volumes': daily_data['5. volume'].tolist(),
+                        'open': daily_data['1. open'].tolist(),
+                        'high': daily_data['2. high'].tolist(),
+                        'low': daily_data['3. low'].tolist(),
+                        'close': daily_data['4. close'].tolist()
                     }
                     print(f"Successfully fetched data for {symbol}: {len(data[symbol]['dates'])} data points")
                     success_count += 1
-                    break  # Success, exit retry loop
+                    
+                    # Wait to avoid rate limiting (Alpha Vantage free tier: 5 calls per minute)
+                    time.sleep(12)
+                    break
                 else:
                     print(f"No data returned for {symbol}")
                     retries += 1
                     if retries < max_retries:
-                        time.sleep(2)  # Wait before retry
+                        time.sleep(5)
             except Exception as e:
                 print(f"Error fetching data for {symbol}: {e}")
                 retries += 1
                 if retries < max_retries:
                     print(f"Waiting before retry {retries + 1}...")
-                    time.sleep(5)  # Longer wait before retry
+                    time.sleep(15)
     
     print(f"Successfully fetched data for {success_count} out of {len(symbols)} symbols")
     return data
@@ -71,7 +88,7 @@ def calculate_performance(data):
     }
     
     for symbol, stock_data in data.items():
-        if stock_data['prices'] and len(stock_data['prices']) > 0:
+        if stock_data.get('prices') and len(stock_data['prices']) > 0:
             start_price = stock_data['prices'][0]
             end_price = stock_data['prices'][-1]
             performance_change = ((end_price - start_price) / start_price) * 100
@@ -86,100 +103,6 @@ def calculate_performance(data):
             print(f"Performance for {symbol}: {performance_change:.2f}%")
     
     return performance
-
-@app.route('/')
-def index():
-    """Main page showing stock performance"""
-    print("Serving index page")
-    return render_template('index.html')
-
-@app.route('/api/stock-data')
-def stock_data():
-    """API endpoint to get stock data and performance"""
-    print("API: Fetching stock data...")
-    try:
-        # Try to get real stock data with retry logic
-        stock_data_dict = get_stock_data_with_retry(FAANG_COMPANIES.values(), '30d')
-        
-        # If no data fetched, use mock data
-        if not stock_data_dict:
-            print("No real data fetched, using mock data")
-            stock_data_dict = generate_mock_data()
-        
-        # Calculate performance
-        performance = calculate_performance(stock_data_dict)
-        
-        result = {
-            'performance': performance,
-            'charts': stock_data_dict
-        }
-        
-        print(f"API: Returning data for {len(stock_data_dict)} symbols")
-        return jsonify(result)
-    except Exception as e:
-        print(f"API Error: {e}")
-        # Fallback to mock data
-        mock_data = generate_mock_data()
-        performance = calculate_performance(mock_data)
-        return jsonify({
-            'performance': performance,
-            'charts': mock_data,
-            'error': str(e)
-        })
-
-@app.route('/api/stock-history/<symbol>')
-def stock_history(symbol):
-    """API endpoint to get detailed history for a specific stock"""
-    print(f"API: Fetching history for {symbol}")
-    try:
-        if symbol not in FAANG_COMPANIES.values():
-            return jsonify({'error': 'Invalid symbol'}), 400
-            
-        # Retry logic for individual stock
-        retries = 0
-        max_retries = 3
-        while retries < max_retries:
-            try:
-                ticker = yf.Ticker(symbol)
-                hist = ticker.history(period='30d')
-                
-                if not hist.empty:
-                    data = {
-                        'dates': hist.index.strftime('%Y-%m-%d').tolist(),
-                        'open': hist['Open'].tolist(),
-                        'high': hist['High'].tolist(),
-                        'low': hist['Low'].tolist(),
-                        'close': hist['Close'].tolist(),
-                        'volume': hist['Volume'].tolist()
-                    }
-                    print(f"API: Returning history data for {symbol}: {len(data['dates'])} points")
-                    return jsonify(data)
-                else:
-                    print(f"No data for {symbol}")
-                    retries += 1
-                    if retries < max_retries:
-                        time.sleep(2)
-            except Exception as e:
-                print(f"Error fetching {symbol}: {e}")
-                retries += 1
-                if retries < max_retries:
-                    time.sleep(5)
-        
-        # If all retries failed, return mock data
-        print(f"All retries failed for {symbol}, returning mock data")
-        mock_data = generate_mock_data()
-        if symbol in mock_data:
-            return jsonify(mock_data[symbol])
-        else:
-            return jsonify({'error': 'No data available'}), 404
-            
-    except Exception as e:
-        print(f"API Error for {symbol}: {e}")
-        # Fallback to mock data
-        mock_data = generate_mock_data()
-        if symbol in mock_data:
-            return jsonify(mock_data[symbol])
-        return jsonify({'error': str(e)}), 500
 
 def generate_mock_data():
     """Generate mock stock data for testing"""
@@ -229,6 +152,92 @@ def generate_mock_data():
     
     return data
 
+@app.route('/')
+def index():
+    """Main page showing stock performance"""
+    print("Serving index page")
+    return render_template('index.html')
+
+@app.route('/api/stock-data')
+def stock_data():
+    """API endpoint to get stock data and performance"""
+    print("API: Fetching stock data...")
+    try:
+        # Try to get real stock data using Alpha Vantage
+        stock_data_dict = get_stock_data_alpha_vantage(FAANG_COMPANIES.values())
+        
+        # If no data fetched, use mock data
+        if not stock_data_dict:
+            print("No real data fetched, using mock data")
+            stock_data_dict = generate_mock_data()
+        
+        # Calculate performance
+        performance = calculate_performance(stock_data_dict)
+        
+        result = {
+            'performance': performance,
+            'charts': stock_data_dict
+        }
+        
+        print(f"API: Returning data for {len(stock_data_dict)} symbols")
+        return jsonify(result)
+    except Exception as e:
+        print(f"API Error: {e}")
+        # Fallback to mock data
+        mock_data = generate_mock_data()
+        performance = calculate_performance(mock_data)
+        return jsonify({
+            'performance': performance,
+            'charts': mock_data,
+            'error': str(e)
+        })
+
+@app.route('/api/stock-history/<symbol>')
+def stock_history(symbol):
+    """API endpoint to get detailed history for a specific stock"""
+    print(f"API: Fetching history for {symbol}")
+    try:
+        if symbol not in FAANG_COMPANIES.values():
+            return jsonify({'error': 'Invalid symbol'}), 400
+            
+        # Try to get real stock data using Alpha Vantage
+        ts = TimeSeries(key=ALPHA_VANTAGE_API_KEY, output_format='pandas')
+        daily_data, meta_data = ts.get_daily(symbol=symbol, outputsize='compact')
+        
+        if not daily_data.empty:
+            # Sort by date
+            daily_data = daily_data.sort_index()
+            # Take last 30 days
+            daily_data = daily_data.tail(30)
+            
+            data = {
+                'dates': daily_data.index.strftime('%Y-%m-%d').tolist(),
+                'open': daily_data['1. open'].tolist(),
+                'high': daily_data['2. high'].tolist(),
+                'low': daily_data['3. low'].tolist(),
+                'close': daily_data['4. close'].tolist(),
+                'volume': daily_data['5. volume'].tolist()
+            }
+            print(f"API: Returning history data for {symbol}: {len(data['dates'])} points")
+            return jsonify(data)
+        
+        # If no data, return mock data
+        print(f"No real data for {symbol}, returning mock data")
+        mock_data = generate_mock_data()
+        if symbol in mock_data:
+            return jsonify(mock_data[symbol])
+        else:
+            return jsonify({'error': 'No data available'}), 404
+            
+    except Exception as e:
+        print(f"API Error for {symbol}: {e}")
+        # Fallback to mock data
+        mock_data = generate_mock_data()
+        if symbol in mock_data:
+            return jsonify(mock_data[symbol])
+        return jsonify({'error': str(e)}), 500
+
 if __name__ == '__main__':
     print("Starting Flask application on port 5002...")
+    print("Using Alpha Vantage API for real stock data")
     app.run(host='0.0.0.0', debug=True, port=5002)
