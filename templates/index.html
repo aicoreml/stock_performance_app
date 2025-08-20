@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FAANG Stock Performance - Last 30 Days</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.plot.ly/plotly-2.24.1.min.js"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#4f46e5',
+                        secondary: '#818cf8',
+                        success: '#10b981',
+                        warning: '#f59e0b',
+                        danger: '#ef4444'
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        .performance-positive {
+            color: #10b981;
+        }
+        
+        .performance-negative {
+            color: #ef4444;
+        }
+        
+        .chart-container {
+            height: 400px;
+            width: 100%;
+        }
+        
+        .loading {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 400px;
+        }
+        
+        .spinner {
+            border: 4px solid rgba(0, 0, 0, 0.1);
+            border-left-color: #4f46e5;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+        }
+        
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-blue-50 to-indigo-100 min-h-screen">
+    <div class="container mx-auto px-4 py-8">
+        <!-- Header -->
+        <div class="bg-white rounded-2xl shadow-lg p-6 mb-8">
+            <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                <div>
+                    <h1 class="text-3xl font-bold text-gray-800">FAANG Stock Performance</h1>
+                    <p class="text-gray-600 mt-2">Performance analysis for the last 30 days</p>
+                </div>
+                <button id="refreshBtn"
+                    class="flex items-center gap-2 bg-primary hover:bg-indigo-700 text-white px-6 py-3 rounded-lg font-medium transition-colors duration-200 shadow-md hover:shadow-lg">
+                    <i class="fas fa-sync-alt"></i>
+                    Refresh Data
+                </button>
+            </div>
+        </div>
+
+        <!-- Performance Summary Cards -->
+        <div id="performanceCards" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-6 mb-8">
+            <!-- Performance cards will be loaded here -->
+        </div>
+
+        <!-- Charts Section -->
+        <div class="bg-white rounded-2xl shadow-lg p-6 mb-8">
+            <h2 class="text-2xl font-bold text-gray-800 mb-6">Stock Price Charts</h2>
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div>
+                    <h3 class="text-lg font-semibold text-gray-700 mb-4">Combined Performance</h3>
+                    <div id="combinedChart" class="chart-container">
+                        <div class="loading">
+                            <div class="spinner"></div>
+                        </div>
+                    </div>
+                </div>
+                <div>
+                    <h3 class="text-lg font-semibold text-gray-700 mb-4">Volume Comparison</h3>
+                    <div id="volumeChart" class="chart-container">
+                        <div class="loading">
+                            <div class="spinner"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Individual Stock Charts -->
+        <div class="bg-white rounded-2xl shadow-lg p-6">
+            <h2 class="text-2xl font-bold text-gray-800 mb-6">Individual Stock Analysis</h2>
+            <div class="mb-6">
+                <label class="block text-sm font-medium text-gray-700 mb-2">Select Stock:</label>
+                <select id="stockSelector" class="px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent">
+                    <option value="META">Meta (Facebook)</option>
+                    <option value="AAPL">Apple</option>
+                    <option value="AMZN">Amazon</option>
+                    <option value="NFLX">Netflix</option>
+                    <option value="GOOGL">Google</option>
+                </select>
+            </div>
+            <div id="individualChart" class="chart-container">
+                <div class="loading">
+                    <div class="spinner"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Empty State -->
+        <div id="emptyState" class="hidden text-center py-12">
+            <div class="text-gray-400 mb-4">
+                <i class="fas fa-chart-line fa-4x"></i>
+            </div>
+            <h3 class="text-xl font-medium text-gray-600 mb-2">No data available</h3>
+            <p class="text-gray-500">Try refreshing the data</p>
+        </div>
+    </div>
+
+    <script>
+        // Global variables
+        let stockData = {};
+        let currentStock = 'META';
+
+        // DOM Elements
+        const performanceCards = document.getElementById('performanceCards');
+        const refreshBtn = document.getElementById('refreshBtn');
+        const stockSelector = document.getElementById('stockSelector');
+
+        // Event Listeners
+        refreshBtn.addEventListener('click', loadData);
+        stockSelector.addEventListener('change', function() {
+            currentStock = this.value;
+            loadIndividualChart(currentStock);
+        });
+
+        // Initialize
+        document.addEventListener('DOMContentLoaded', loadData);
+
+        // Functions
+        async function loadData() {
+            try {
+                const response = await fetch('/api/stock-data');
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                stockData = await response.json();
+                console.log('Received stock data:', stockData); // Debug log
+                renderPerformanceCards(stockData.performance);
+                renderCombinedChart(stockData.charts);
+                renderVolumeChart(stockData.charts);
+                loadIndividualChart(currentStock);
+            } catch (error) {
+                console.error('Error loading stock data:', error);
+                showNotification('Error loading stock data: ' + error.message, 'error');
+            }
+        }
+
+        function renderPerformanceCards(performance) {
+            if (!performance || Object.keys(performance).length === 0) {
+                performanceCards.innerHTML = '<div class="col-span-5 text-center py-8 text-gray-500">No performance data available</div>';
+                return;
+            }
+
+            performanceCards.innerHTML = Object.entries(performance).map(([symbol, data]) => {
+                const isPositive = data.performance >= 0;
+                const performanceClass = isPositive ? 'performance-positive' : 'performance-negative';
+                const icon = isPositive ? 'fa-arrow-up' : 'fa-arrow-down';
+                
+                return `
+                <div class="bg-white rounded-2xl shadow-lg overflow-hidden hover:shadow-xl transition-shadow duration-300">
+                    <div class="p-6">
+                        <div class="flex items-center justify-between mb-4">
+                            <h3 class="font-bold text-lg text-gray-800">${data.company_name}</h3>
+                            <span class="text-2xl font-bold">${symbol}</span>
+                        </div>
+                        
+                        <div class="space-y-3">
+                            <div class="flex justify-between">
+                                <span class="text-gray-600">Current Price:</span>
+                                <span class="font-semibold">$${data.current_price.toFixed(2)}</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-gray-600">30-Day Performance:</span>
+                                <span class="font-semibold ${performanceClass}">
+                                    <i class="fas ${icon} mr-1"></i>
+                                    ${data.performance.toFixed(2)}%
+                                </span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-gray-600">Start Price:</span>
+                                <span class="font-semibold">$${data.start_price.toFixed(2)}</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-gray-600">End Price:</span>
+                                <span class="font-semibold">$${data.end_price.toFixed(2)}</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                `;
+            }).join('');
+        }
+
+        function renderCombinedChart(charts) {
+            if (!charts || Object.keys(charts).length === 0) {
+                document.getElementById('combinedChart').innerHTML = '<div class="loading text-gray-500">No chart data available</div>';
+                return;
+            }
+
+            const traces = Object.entries(charts).map(([symbol, data]) => {
+                // Ensure data exists and has the required properties
+                if (!data || !data.dates || !data.prices) {
+                    return null;
+                }
+                
+                return {
+                    x: data.dates,
+                    y: data.prices,
+                    mode: 'lines+markers',
+                    name: symbol,
+                    line: { width: 3 },
+                    marker: { size: 6 }
+                };
+            }).filter(trace => trace !== null); // Remove any null traces
+
+            if (traces.length === 0) {
+                document.getElementById('combinedChart').innerHTML = '<div class="loading text-gray-500">No valid chart data available</div>';
+                return;
+            }
+
+            const layout = {
+                title: '30-Day Stock Price Comparison',
+                xaxis: { title: 'Date' },
+                yaxis: { title: 'Price (USD)' },
+                hovermode: 'closest',
+                showlegend: true,
+                legend: { orientation: 'h', y: -0.3 },
+                margin: { b: 100, r: 50, t: 50, l: 50 }
+            };
+
+            const config = {
+                responsive: true,
+                displayModeBar: false
+            };
+
+            Plotly.newPlot('combinedChart', traces, layout, config)
+                .catch(error => {
+                    console.error('Error rendering combined chart:', error);
+                    document.getElementById('combinedChart').innerHTML = '<div class="loading text-gray-500">Error rendering chart</div>';
+                });
+        }
+
+        function renderVolumeChart(charts) {
+            if (!charts || Object.keys(charts).length === 0) {
+                document.getElementById('volumeChart').innerHTML = '<div class="loading text-gray-500">No volume data available</div>';
+                return;
+            }
+
+            const traces = Object.entries(charts).map(([symbol, data]) => {
+                // Ensure data exists and has the required properties
+                if (!data || !data.dates || !data.volumes) {
+                    return null;
+                }
+                
+                return {
+                    x: data.dates,
+                    y: data.volumes,
+                    mode: 'lines',
+                    name: symbol,
+                    line: { width: 3 },
+                    fill: 'tozeroy'
+                };
+            }).filter(trace => trace !== null); // Remove any null traces
+
+            if (traces.length === 0) {
+                document.getElementById('volumeChart').innerHTML = '<div class="loading text-gray-500">No valid volume data available</div>';
+                return;
+            }
+
+            const layout = {
+                title: '30-Day Trading Volume Comparison',
+                xaxis: { title: 'Date' },
+                yaxis: { title: 'Volume' },
+                hovermode: 'closest',
+                showlegend: true,
+                legend: { orientation: 'h', y: -0.3 },
+                margin: { b: 100, r: 50, t: 50, l: 50 }
+            };
+
+            const config = {
+                responsive: true,
+                displayModeBar: false
+            };
+
+            Plotly.newPlot('volumeChart', traces, layout, config)
+                .catch(error => {
+                    console.error('Error rendering volume chart:', error);
+                    document.getElementById('volumeChart').innerHTML = '<div class="loading text-gray-500">Error rendering chart</div>';
+                });
+        }
+
+        async function loadIndividualChart(symbol) {
+            try {
+                const response = await fetch(`/api/stock-history/${symbol}`);
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                const data = await response.json();
+                
+                // Validate data
+                if (!data || !data.dates || !data.open || !data.high || !data.low || !data.close) {
+                    throw new Error('Invalid data format received');
+                }
+                
+                const traces = [
+                    {
+                        x: data.dates,
+                        close: data.close,
+                        high: data.high,
+                        low: data.low,
+                        open: data.open,
+                        type: 'candlestick',
+                        name: symbol
+                    }
+                ];
+
+                const layout = {
+                    title: `${getCompanyName(symbol)} - 30-Day Candlestick Chart`,
+                    xaxis: { title: 'Date' },
+                    yaxis: { title: 'Price (USD)' },
+                    margin: { b: 50, r: 50, t: 50, l: 50 }
+                };
+
+                const config = {
+                    responsive: true,
+                    displayModeBar: false
+                };
+
+                Plotly.newPlot('individualChart', traces, layout, config)
+                    .catch(error => {
+                        console.error('Error rendering individual chart:', error);
+                        document.getElementById('individualChart').innerHTML = `<div class="loading text-gray-500">Error rendering chart: ${error.message}</div>`;
+                    });
+            } catch (error) {
+                console.error('Error loading individual chart:', error);
+                document.getElementById('individualChart').innerHTML = `<div class="loading text-gray-500">Error loading chart: ${error.message}</div>`;
+            }
+        }
+
+        function getCompanyName(symbol) {
+            const names = {
+                'META': 'Meta (Facebook)',
+                'AAPL': 'Apple',
+                'AMZN': 'Amazon',
+                'NFLX': 'Netflix',
+                'GOOGL': 'Google'
+            };
+            return names[symbol] || symbol;
+        }
+
+        function showNotification(message, type) {
+            // Remove any existing notifications
+            const existing = document.querySelector('.notification');
+            if (existing) existing.remove();
+
+            // Create notification element
+            const notification = document.createElement('div');
+            notification.className = `notification fixed top-4 right-4 px-6 py-4 rounded-lg shadow-lg text-white font-medium z-50 ${
+                type === 'success' ? 'bg-green-500' : 'bg-red-500'
+            }`;
+            notification.textContent = message;
+
+            // Add to DOM
+            document.body.appendChild(notification);
+
+            // Remove after 3 seconds
+            setTimeout(() => {
+                if (notification.parentNode) {
+                    notification.remove();
+                }
+            }, 3000);
+        }
+    </script>
+</body>
+</html>
